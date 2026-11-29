@@ -50,9 +50,12 @@
         // Battery + AC adapter (m1n1 hv_battery.c, `j613 battery on`): m1n1 reads
         // the SMC battery keys read-only (as Linux macsmc-power) and serves them
         // in the AVHD page at +0x100 (layout: m1n1_windows/src/dchid_proto.h
-        // DCHID_BATT_*). Windows' inbox cmbatt.sys drives PNP0C0A. BFLG bit 0
-        // clear (battery off, or an m1n1 without it: the page reads 0 there)
-        // hides both devices.
+        // DCHID_BATT_*). Windows' inbox cmbatt.sys drives PNP0C0A. The devices
+        // exist only while BMAG reads "BATT" and BFLG bit 0 is set (BPRS): battery
+        // off, or an m1n1 without it, reads 0 there. The magic is checked too
+        // because this IPA is not always the AVHD hook: m1n1 builds that map the
+        // EL2 ADT at 0x5300000000 (smp.h ADT_EL2_42_BIT, hv_start) after the hook
+        // serve ADT bytes here, and a stray bit 0 must not invent a battery.
         //
         OperationRegion(BATR, SystemMemory, 0x0000005300000100, 0x30)
         Field(BATR, DWordAcc, NoLock, Preserve) {
@@ -70,12 +73,20 @@
             BEVT, 32,   // read-to-clear: bit0 _BST, bit1 AC, bit2 _BIX changed
         }
 
+        // Battery data present and real (see above); 1 or 0.
+        Method(BPRS, 0, Serialized) {
+            If (BMAG != 0x54544142) {   // "BATT"
+                Return (Zero)
+            }
+            Return (BFLG & 1)
+        }
+
         Device(BAT0) {
             Name(_HID, EisaId("PNP0C0A"))
             Name(_UID, One)
             Name(_PCL, Package() { \_SB })
             Method(_STA, 0, Serialized) {
-                If (BFLG & 1) {
+                If (BPRS()) {
                     Return (0x1F)
                 }
                 Return (Zero)
@@ -169,7 +180,7 @@
             Name(_UID, One)
             Name(_PCL, Package() { \_SB })
             Method(_STA, 0, Serialized) {
-                If (BFLG & 1) {
+                If (BPRS()) {
                     Return (0x0F)
                 }
                 Return (Zero)
@@ -191,7 +202,7 @@
             Name(_HID, "ACPI0013")
             Name(_UID, One)
             Method(_STA, 0, Serialized) {
-                If (BFLG & 1) {
+                If (BPRS()) {
                     Return (0x0F)
                 }
                 Return (Zero)
