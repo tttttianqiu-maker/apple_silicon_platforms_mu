@@ -31,6 +31,28 @@
 #define CLUSTER_CORE_COUNT      4
 #define PPTT_CPU_UID(DieId, ClusterId, CpuId)   ((ClusterId) * CLUSTER_CORE_COUNT + (CpuId))
 
+//
+// A cluster node's ACPI Processor ID must equal the _UID of its processor container in the
+// DSDT (ACPI 6.5 5.2.30.1, Processor hierarchy node "ACPI Processor ID"): \_SB.SOC.CLU0 (the
+// E-cores, UIDs 0..3) has _UID 1, CLU1 (the P-cores, UIDs 4..7) _UID 2. ClusterId itself
+// (0, 1) made cluster 0 claim _UID 0, which is \_SB.SOC, the package container.
+//
+#define PPTT_CLUSTER_UID(DieId, ClusterId)      ((((DieId) << 4) | (ClusterId)) + 1)
+
+//
+// The package holds Everest P-cores and Sawtooth E-cores (different MIDRs), so its children
+// do not share an identical implementation (ACPI 6.5 Table 5.158 bit 4); the shared
+// PPTT_PROCESSOR_PACKAGE_FLAGS assume a homogeneous package. Each cluster is homogeneous.
+//
+#define PPTT_PROCESSOR_HETEROGENEOUS_PACKAGE_FLAGS                                                  \
+  {                                                                                                 \
+    EFI_ACPI_6_4_PPTT_PACKAGE_PHYSICAL,                                                             \
+    EFI_ACPI_6_4_PPTT_PROCESSOR_ID_INVALID,                                                         \
+    EFI_ACPI_6_4_PPTT_PROCESSOR_IS_NOT_THREAD,                                                      \
+    EFI_ACPI_6_4_PPTT_NODE_IS_NOT_LEAF,                                                             \
+    EFI_ACPI_6_4_PPTT_IMPLEMENTATION_NOT_IDENTICAL                                                  \
+  }
+
 
 #pragma pack(1)
 typedef struct {
@@ -71,7 +93,7 @@ typedef struct {
         PPTT_PROCESSOR_CLUSTER_FLAGS,                                   /* Flag */                  \
         OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                                \
             Dies[DieId].Die),                                           /* Parent */                \
-        ((DieId << 4) | ClusterId),                                     /* ACPI Id */               \
+        PPTT_CLUSTER_UID (DieId, ClusterId),                            /* ACPI Id */               \
         0                                                               /* Private resources */     \
     ),                                                                                              \
     {                                                                                               \
@@ -87,7 +109,7 @@ typedef struct {
     /* Parameters for DIE (Package) */                                                              \
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT(                                                     \
         OFFSET_OF(PPTT_DIE, Clusters[0]),                               /* Length */                \
-        PPTT_PROCESSOR_PACKAGE_FLAGS,                                   /* Flag */                  \
+        PPTT_PROCESSOR_HETEROGENEOUS_PACKAGE_FLAGS,                     /* Flag */                  \
         0,                                                              /* Parent */                \
         DieId,                                                          /* ACPI Id */               \
         0                                                               /* Private resources */     \

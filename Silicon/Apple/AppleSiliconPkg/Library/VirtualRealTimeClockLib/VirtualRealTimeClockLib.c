@@ -84,9 +84,14 @@ LibGetTime(OUT EFI_TIME *Time, OUT EFI_TIME_CAPABILITIES *Capabilities)
     return EFI_DEVICE_ERROR;
   }
 
+  //
+  // Resolution is the rate at which this clock reports time, in counts per second (UEFI 2.10
+  // 8.3.1 EFI_TIME_CAPABILITIES): both paths below return whole seconds (Nanosecond 0), so it
+  // is 1 Hz, as in EmbeddedPkg's VirtualRealTimeClockLib - not the counter frequency.
+  //
   if (Capabilities) {
     Capabilities->Accuracy   = 0;
-    Capabilities->Resolution = Freq;
+    Capabilities->Resolution = 1;
     Capabilities->SetsToZero = FALSE;
   }
 

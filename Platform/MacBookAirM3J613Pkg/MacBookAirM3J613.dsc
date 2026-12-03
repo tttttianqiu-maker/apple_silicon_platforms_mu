@@ -30,7 +30,11 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = MacBookAirM3J613Pkg/MacBookAirM3J613.fdf
   SECURE_BOOT_ENABLE             = FALSE
-  AIC_BUILD                      = TRUE #AIC build enabled by default, change to false if you want to use a vGIC
+  # The J613 only runs on m1n1's vGIC: the MADT (T8122FamilyPkg) takes the GICD/GICR bases
+  # from PcdGicDistributorBase/PcdGicRedistributorsBase, which T8122FamilyPkg.dsc.inc sets only
+  # when AIC_BUILD is FALSE. build-standalone.sh passes BLD_*_AIC_BUILD=FALSE; this default
+  # keeps any other build from silently producing an AIC firmware with an unusable MADT.
+  AIC_BUILD                      = FALSE
   USES_MAC_CPU                   = TRUE # a futureproofing switch, changes SoC identifier in SMBIOS
   NETWORK_TLS_ENABLE             = TRUE
 
