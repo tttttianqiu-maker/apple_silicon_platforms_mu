@@ -225,6 +225,99 @@
         }
 
         //
+        // Lid switch + power button (m1n1 hv_lid.c, `j613 lid on|poll`): m1n1 reads the
+        // SMC lid/button state as Linux macsmc-input does (key MSLD = lid closed, bHLD
+        // bit 0 = button held, SMC events 0x7203/0x7201) and serves it in the AVHD page at
+        // +0x180 (layout: m1n1_windows/src/lid_proto.h DCHID_LID_*). The devices exist
+        // only while LMAG reads "LIDS" and their present bit is set: `j613 lid off`, or an
+        // m1n1 without it, reads 0 there (same reasoning as BPRS above).
+        //
+        // ACPI 6.5 9.4: control method lid device, PNP0C0D, _LID 0 = closed, Notify 0x80
+        // on a change. ACPI 6.5 4.8.2.2.1.2 + 9.5: control method power button, PNP0C0C,
+        // Notify 0x80 = pressed in S0 (the FADT sets PWR_BUTTON: HW-reduced ACPI has no
+        // fixed power button). Both are signalled through the GED LGED (ACPI 6.5 4.1.1.1:
+        // interrupt-signalled events on HW-reduced platforms). No _PRW: the platform has
+        // no sleep state to wake from; m1n1 only reports, Windows' power settings decide
+        // (docs/J613-LID.md: set the lid action to "Do nothing").
+        //
+        OperationRegion(LIDR, SystemMemory, 0x0000005300000180, 0x18)
+        Field(LIDR, DWordAcc, NoLock, Preserve) {
+            LMAG, 32,   // "LIDS"
+            LFLG, 32,   // bit0 lid present, 1 lid open, 2 power button present, 3 button down
+            LEVT, 32,   // read-to-clear: bit0 lid changed, bit1 power button pressed
+            LCNT, 32,   // lid changes
+            PCNT, 32,   // power button presses
+            LSRC, 32,   // m1n1 mode (1 events, 2 poll) | 0x100 SMC events seen
+        }
+
+        // Lid / power button data real and present (see above); 1 or 0.
+        Method(LIDP, 0, Serialized) {
+            If (LMAG != 0x5344494C) {   // "LIDS"
+                Return (Zero)
+            }
+            Return (LFLG & 1)
+        }
+        Method(PWBP, 0, Serialized) {
+            If (LMAG != 0x5344494C) {   // "LIDS"
+                Return (Zero)
+            }
+            Return ((LFLG >> 2) & 1)
+        }
+
+        Device(LID0) {
+            Name(_HID, EisaId("PNP0C0D"))
+            Name(_UID, One)
+            Method(_STA, 0, Serialized) {
+                If (LIDP()) {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }
+            Method(_LID, 0, Serialized) {
+                Return ((LFLG >> 1) & 1)
+            }
+        }
+
+        Device(PWRB) {
+            Name(_HID, EisaId("PNP0C0C"))
+            Name(_UID, One)
+            Method(_STA, 0, Serialized) {
+                If (PWBP()) {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }
+        }
+
+        //
+        // Lid / power button events: GED on edge vSPI 68 (m1n1
+        // HV_IRQ_SYNTHETIC_LID_VINTID). _EVT reads (and clears) LEVT and notifies.
+        // Present only while the lid or the button is.
+        //
+        Device(LGED) {
+            Name(_HID, "ACPI0013")
+            Name(_UID, 2)
+            Method(_STA, 0, Serialized) {
+                If (LIDP() | PWBP()) {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }
+            Name(_CRS, ResourceTemplate() {
+                Interrupt(ResourceConsumer, Edge, ActiveHigh, Exclusive) { 68 }
+            })
+            Method(_EVT, 1, Serialized) {
+                Local0 = LEVT
+                If ((Local0 & 1) && LIDP()) {
+                    Notify(\_SB.LID0, 0x80)
+                }
+                If ((Local0 & 2) && PWBP()) {
+                    Notify(\_SB.PWRB, 0x80)
+                }
+            }
+        }
+
+        //
         // Cluster low power states. On T8122 there are only 2 clusters, the P and E core clusters,
         // so should be easier to track
         //
