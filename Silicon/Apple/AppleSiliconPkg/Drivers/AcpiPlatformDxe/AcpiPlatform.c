@@ -578,6 +578,15 @@ AcpiPlatformApplyHostSwitches (
   }
 
   //
+  // No AVHD in this DSDT: the loop above ran off the end, and scanning on from there would
+  // patch whatever Name(_STA, 0x0F) happens to sit in the table's last bytes.
+  //
+  if (HidAt + sizeof (Hid) > Size) {
+    DEBUG ((DEBUG_ERROR, "ACPI: wom-avhd-off set, but no APPL0613 device in the DSDT\n"));
+    return;
+  }
+
+  //
   // In the AML the device's _STA follows its _HID within a few bytes (17 in the J613
   // DSDT); stay inside the AVHD body.
   //
