@@ -50,6 +50,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac??,?"|VOID*|0x0000100c
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily|"Mac Placeholder"|VOID*|0x0000100d
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"Mac Placeholder (Year)"|VOID*|0x00001000e
+  # SMBIOS Type 4 MaxSpeed (MHz): the fastest cluster's top operating point. 3228 is the M1
+  # Firestorm value every platform reported before it became a PCD.
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuMaxSpeedMhz|3228|UINT16|0x00001020
 
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920|UINT32|0x00004401
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1080|UINT32|0x00004402

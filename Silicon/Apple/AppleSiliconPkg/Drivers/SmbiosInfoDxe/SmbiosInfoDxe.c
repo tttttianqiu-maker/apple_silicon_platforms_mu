@@ -49,6 +49,7 @@ be found at http://opensource.org/licenses/bsd-license.php
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
+#include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -294,7 +295,7 @@ SMBIOS_TABLE_TYPE4 mProcessorInfoType4 = {
         0  // ProcessorVoltageIndicateLegacy      :1;
     },
     0,                     // ExternalClock;
-    3228,                  // MaxSpeed;
+    0,                     // MaxSpeed; patched from PcdSmbiosCpuMaxSpeedMhz
     0,                  // CurrentSpeed;
     0x41,                  // Status;
     ProcessorUpgradeOther, // ProcessorUpgrade;      ///< The enumeration value
@@ -687,6 +688,23 @@ VOID BIOSInfoUpdateSmbiosType0(VOID)
         SMBIOS data update  TYPE1  System Information
 ************************************************************************/
 
+//
+// An SMBIOS string must not be empty: an empty one ends the string set early and shifts
+// every later string number. Fall back to "Not Specified" for an unset or empty PCD.
+//
+STATIC
+CHAR8 *
+SmbiosPcdString (
+  IN CONST VOID  *Pcd
+  )
+{
+  if ((Pcd == NULL) || (*(CONST CHAR8 *)Pcd == '\0')) {
+    return "Not Specified";
+  }
+
+  return (CHAR8 *)Pcd;
+}
+
 VOID SysInfoUpdateSmbiosType1(VOID)
 {
   CHAR8  serialNo[13];
@@ -694,7 +712,16 @@ VOID SysInfoUpdateSmbiosType1(VOID)
 
   // Update serial number from ADT blob
   // TODO: add ADT commands
-  
+
+  //
+  // Identity from the platform DSC (SMBIOS 3.x 7.2: product name, version, SKU, family).
+  // These PCDs were declared and set per platform but never read, so every Mac reported
+  // "Not Specified" here.
+  //
+  mSysInfoType1Strings[1] = SmbiosPcdString (PcdGetPtr (PcdSmbiosSystemModel));
+  mSysInfoType1Strings[2] = SmbiosPcdString (PcdGetPtr (PcdSmbiosSystemModelNumber));
+  mSysInfoType1Strings[4] = SmbiosPcdString (PcdGetPtr (PcdSmbiosSystemSku));
+  mSysInfoType1Strings[5] = SmbiosPcdString (PcdGetPtr (PcdSmbiosSystemFamily));
 
   LogSmbiosData(
       (EFI_SMBIOS_TABLE_HEADER *)&mSysInfoType1, mSysInfoType1Strings, NULL);
@@ -738,6 +765,23 @@ VOID EnclosureInfoUpdateSmbiosType3(VOID)
 VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
 {
   EFI_SMBIOS_HANDLE SmbiosHandle;
+
+  //
+  // Version = the chip's marketing name, part number = its T-number (SMBIOS 3.x 7.5).
+  // Core counts come from the family's PcdCoreCount: the template said 6 for every Mac.
+  // Apple cores run one thread each.
+  //
+  mProcessorInfoType4Strings[2] = SmbiosPcdString (PcdGetPtr (PcdSmbiosCpuModel));
+  mProcessorInfoType4Strings[3] = SmbiosPcdString (PcdGetPtr (PcdSmbiosCpuIdentifier));
+  mProcessorInfoType4.MaxSpeed  = FixedPcdGet16 (PcdSmbiosCpuMaxSpeedMhz);
+  if ((MaxCpus != 0) && (MaxCpus < 0xFF)) {
+    mProcessorInfoType4.CoreCount         = (UINT8)MaxCpus;
+    mProcessorInfoType4.EnabledCoreCount  = (UINT8)MaxCpus;
+    mProcessorInfoType4.ThreadCount       = (UINT8)MaxCpus;
+    mProcessorInfoType4.CoreCount2        = (UINT16)MaxCpus;
+    mProcessorInfoType4.EnabledCoreCount2 = (UINT16)MaxCpus;
+    mProcessorInfoType4.ThreadCount2      = (UINT16)MaxCpus;
+  }
 
   LogSmbiosData(
       (EFI_SMBIOS_TABLE_HEADER *)&mCacheInfoType7_L1DC, mCacheInfoType7_L1DC_Strings,

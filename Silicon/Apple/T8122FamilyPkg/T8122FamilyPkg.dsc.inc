@@ -17,16 +17,20 @@
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20 #this disables the HV timer
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18 #virt timer
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
-!if $(USES_MAC_CPU) == TRUE
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8103"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M1"
-!else
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8101"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple A14-compatible CPU"
-!endif
+  #
+  # SMBIOS Type 4 identity. These were the T8103 (M1) values copied from T810XFamilyPkg.
+  # The M3 is T8122; its fastest operating point is the Everest cluster's opp20, 4056 MHz
+  # (Asahi Linux t8122.dtsi everest_opp, facts only). This is the hardware maximum, not
+  # the clock m1n1 currently runs the cores at.
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8122"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M3"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuMaxSpeedMhz|4056
   #Serial port base addr
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x2A1200000  # T8122 serial0 (t8122.dtsi)
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x8103
+  # Was 0x8103 (copied from T810XFamilyPkg). Its only reader, AppleSiliconPciPlatformDxe,
+  # special-cases 0x602x alone, and that driver is not in the J613 FV: no code path changes.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x8122
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x900000000
   #number of cores (right now we are assuming the lowest common denominator - this will change later)

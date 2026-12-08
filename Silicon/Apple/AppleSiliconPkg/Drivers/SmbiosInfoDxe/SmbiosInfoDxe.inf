@@ -10,6 +10,13 @@
   SmbiosInfoDxe.c
 
 [Pcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuMaxSpeedMhz
   gArmTokenSpaceGuid.PcdSystemMemoryBase
   gArmTokenSpaceGuid.PcdSystemMemorySize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount

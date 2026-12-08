@@ -35,17 +35,23 @@
   # when AIC_BUILD is FALSE. build-standalone.sh passes BLD_*_AIC_BUILD=FALSE; this default
   # keeps any other build from silently producing an AIC firmware with an unusable MADT.
   AIC_BUILD                      = FALSE
-  USES_MAC_CPU                   = TRUE # a futureproofing switch, changes SoC identifier in SMBIOS
   NETWORK_TLS_ENABLE             = TRUE
 
 [BuildOptions.common]
-  GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8103
+  GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8122
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS
 
 [PcdsFixedAtBuild.common]
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (Mid 2020)"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"MacBookAir10,1"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (MacBookAir10,1)"
+  #
+  # SMBIOS Type 1 identity (SmbiosInfoDxe reads these since CHG-20261208-71; before, it
+  # published "Not Specified" and these still said M1 MacBook Air). Model identifier
+  # Mac15,12 as m1n1 reports it on this machine (EXP J613 bring-up 2026-11-05); marketing
+  # name as in the J613 device tree (Asahi Linux / Aurora Silicon t8122-j613.dts "model").
+  # The family string comes from MacBookAirFamily.dsc.inc ("MacBook Air").
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (13-inch, M3, 2024)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac15,12"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"J613"
   # Every sibling M1 platform sets this; the Air did not, so it fell back to the .dec
   # default of 1. AppleUsbTypeCBringupDxe skips index 0 (the DFU port), so with a count
   # of 1 its loop body never runs at all and no USB controller is ever registered.
