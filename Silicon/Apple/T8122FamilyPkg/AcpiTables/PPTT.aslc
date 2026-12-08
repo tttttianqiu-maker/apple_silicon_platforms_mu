@@ -12,6 +12,10 @@
  * 
  * Environment:
  *     UEFI firmware/runtime services.
+ *
+ * Caches:
+ *     Per-core L1I/L1D and per-cluster L2 type 1 nodes (sizes from the T8122 device
+ *     tree, see the comment above PPTT_L1I_SIZE), added 2026-12-08 (CHG-20261208-70).
  * 
  * License:
  *     SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -54,14 +58,62 @@
   }
 
 
+//
+// Caches (Asahi Linux t8122.dtsi, GPL-2.0+ OR MIT, facts only; same values in Aurora
+// Silicon mu d58fe9f/063c6b3 Silicon/Apple/AppleSiliconPkg/DeviceTree/t8122.dtsi):
+//   Sawtooth E-core (cluster 0): i-cache-size 0x20000, d-cache-size 0x10000, l2-cache-0 0x400000
+//   Everest  P-core (cluster 1): i-cache-size 0x30000, d-cache-size 0x20000, l2-cache-1 0x1000000
+// The L2 is one unified cache per cluster, so it is a private resource of the cluster node
+// (ACPI 6.5 5.2.30.2); each core owns its L1I and L1D, whose next level is that L2.
+//
+// Only the size, the cache type and the cache ID are published as valid. Sets,
+// associativity, line size, allocation type and write policy are not in the device tree
+// and were not measured on this machine, so their valid bits stay clear (an OS then
+// reads them from CCSIDR_EL1/CTR_EL0 or does without). The fields still hold consistent
+// placeholders (64-byte L1 lines, 128-byte L2 lines, 8-way L1, 16-way L2, sets = size /
+// (ways * line)) so that a consumer that ignores the valid bits never divides by zero.
+//
+#define PPTT_L1I_SIZE(ClusterId)    ((ClusterId) == 0 ? 0x20000 : 0x30000)
+#define PPTT_L1D_SIZE(ClusterId)    ((ClusterId) == 0 ? 0x10000 : 0x20000)
+#define PPTT_L2_SIZE(ClusterId)     ((ClusterId) == 0 ? 0x400000 : 0x1000000)
+#define PPTT_L1_WAYS                8
+#define PPTT_L1_LINE                64
+#define PPTT_L2_WAYS                16
+#define PPTT_L2_LINE                128
+
+//
+// Cache IDs (ACPI 6.5 Table 5.161) are unique and non-zero: bits 15:12 cluster + 1,
+// bits 11:4 core + 1 (0 for the cluster L2), bits 3:0 the RD_PPTT_CACHE_TYPE.
+//
+#define PPTT_CACHE_ID(ClusterId, CoreSlot, CacheType) \
+    ((((ClusterId) + 1) << 12) | ((CoreSlot) << 4) | (CacheType))
+
+#define PPTT_CACHE_FLAGS_SIZE_TYPE_ID                                                               \
+  {                                                                                                 \
+    EFI_ACPI_6_4_PPTT_CACHE_SIZE_VALID,                                                             \
+    EFI_ACPI_6_4_PPTT_NUMBER_OF_SETS_INVALID,                                                       \
+    EFI_ACPI_6_4_PPTT_ASSOCIATIVITY_INVALID,                                                        \
+    EFI_ACPI_6_4_PPTT_ALLOCATION_TYPE_INVALID,                                                      \
+    EFI_ACPI_6_4_PPTT_CACHE_TYPE_VALID,                                                             \
+    EFI_ACPI_6_4_PPTT_WRITE_POLICY_INVALID,                                                         \
+    EFI_ACPI_6_4_PPTT_LINE_SIZE_INVALID,                                                            \
+    EFI_ACPI_6_4_PPTT_CACHE_ID_VALID                                                                \
+  }
+
+
 #pragma pack(1)
 typedef struct {
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Core;
+    UINT32                                 PrivateResources[2];   // L1I, L1D
 } PPTT_CORE;
 
 typedef struct {
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
+    UINT32                                 PrivateResources[1];   // L2
     PPTT_CORE                              Cores[CLUSTER_CORE_COUNT];
+    EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L2;
+    EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L1I[CLUSTER_CORE_COUNT];
+    EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L1D[CLUSTER_CORE_COUNT];
 } PPTT_CLUSTER;
 
 typedef struct {
@@ -70,19 +122,60 @@ typedef struct {
 } PPTT_DIE;
 #pragma pack ()
 
+#define PPTT_OFFSET(Field)  OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE, Field)
+
 
 #define CORE_INIT(DieId, ClusterId, CpuId)                                                          \
 {                                                                                                   \
     /* Parameters for CPU Core */                                                                   \
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                                                    \
-        0x14,                                                           /* Length */                \
+        sizeof (PPTT_CORE),                                             /* Length */                \
         PPTT_PROCESSOR_CORE_FLAGS,                                      /* Flag */                  \
-        OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                                \
-            Dies[DieId].Clusters[ClusterId]),                           /* Parent */                \
+        PPTT_OFFSET (Dies[DieId].Clusters[ClusterId]),                  /* Parent */                \
         PPTT_CPU_UID(DieId, ClusterId, CpuId),                          /* ACPI Id */               \
-        0                                                               /* Private resources */     \
+        2                                                               /* Private resources */     \
     ),                                                                                              \
+    {                                                                                               \
+        PPTT_OFFSET (Dies[DieId].Clusters[ClusterId].L1I[CpuId]),                                   \
+        PPTT_OFFSET (Dies[DieId].Clusters[ClusterId].L1D[CpuId]),                                   \
+    },                                                                                              \
 }
+
+//
+// One cache type structure (ACPI 6.5 Table 5.160). Written out here rather than through
+// EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE_INIT: its attribute argument is a brace list, which
+// cannot pass through another macro's argument without its commas splitting it.
+//
+#define PPTT_CACHE_NODE(NextLevel, Size, Ways, Line, Allocation, CacheKind, CacheId)               \
+  {                                                                                                 \
+    EFI_ACPI_6_4_PPTT_TYPE_CACHE,                                                                   \
+    sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE),                                                     \
+    { EFI_ACPI_RESERVED_BYTE, EFI_ACPI_RESERVED_BYTE },                                             \
+    PPTT_CACHE_FLAGS_SIZE_TYPE_ID,                                                                  \
+    NextLevel,                                                                                      \
+    Size,                                                                                           \
+    (Size) / ((Ways) * (Line)),                                     /* placeholder, not valid */    \
+    Ways,                                                           /* placeholder, not valid */    \
+    { Allocation, CacheKind, EFI_ACPI_6_4_CACHE_ATTRIBUTES_WRITE_POLICY_WRITE_BACK },               \
+    Line,                                                           /* placeholder, not valid */    \
+    CacheId                                                                                         \
+  }
+
+#define L1I_CACHE_INIT(DieId, ClusterId, CpuId)                                                     \
+    PPTT_CACHE_NODE (PPTT_OFFSET (Dies[DieId].Clusters[ClusterId].L2), PPTT_L1I_SIZE (ClusterId),   \
+        PPTT_L1_WAYS, PPTT_L1_LINE, EFI_ACPI_6_4_CACHE_ATTRIBUTES_ALLOCATION_READ,                  \
+        EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_INSTRUCTION,                                       \
+        PPTT_CACHE_ID (ClusterId, (CpuId) + 1, L1InstructionCache))
+#define L1D_CACHE_INIT(DieId, ClusterId, CpuId)                                                     \
+    PPTT_CACHE_NODE (PPTT_OFFSET (Dies[DieId].Clusters[ClusterId].L2), PPTT_L1D_SIZE (ClusterId),   \
+        PPTT_L1_WAYS, PPTT_L1_LINE, EFI_ACPI_6_4_CACHE_ATTRIBUTES_ALLOCATION_READ_WRITE,            \
+        EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_DATA,                                              \
+        PPTT_CACHE_ID (ClusterId, (CpuId) + 1, L1DataCache))
+#define L2_CACHE_INIT(DieId, ClusterId)                                                             \
+    PPTT_CACHE_NODE (0 /* last level described */, PPTT_L2_SIZE (ClusterId),                       \
+        PPTT_L2_WAYS, PPTT_L2_LINE, EFI_ACPI_6_4_CACHE_ATTRIBUTES_ALLOCATION_READ_WRITE,            \
+        EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_UNIFIED,                                           \
+        PPTT_CACHE_ID (ClusterId, 0, L2Cache))
 
 
 #define CLUSTER_INIT(DieId, ClusterId)                                                              \
@@ -91,16 +184,31 @@ typedef struct {
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                                                    \
         OFFSET_OF (PPTT_CLUSTER, Cores),                                /* Length */                \
         PPTT_PROCESSOR_CLUSTER_FLAGS,                                   /* Flag */                  \
-        OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                                \
-            Dies[DieId].Die),                                           /* Parent */                \
+        PPTT_OFFSET (Dies[DieId].Die),                                  /* Parent */                \
         PPTT_CLUSTER_UID (DieId, ClusterId),                            /* ACPI Id */               \
-        0                                                               /* Private resources */     \
+        1                                                               /* Private resources */     \
     ),                                                                                              \
+    {                                                                                               \
+        PPTT_OFFSET (Dies[DieId].Clusters[ClusterId].L2),                                           \
+    },                                                                                              \
     {                                                                                               \
         CORE_INIT (DieId, ClusterId, 0),                                                            \
         CORE_INIT (DieId, ClusterId, 1),                                                            \
         CORE_INIT (DieId, ClusterId, 2),                                                            \
         CORE_INIT (DieId, ClusterId, 3),                                                            \
+    },                                                                                              \
+    L2_CACHE_INIT (DieId, ClusterId),                                                               \
+    {                                                                                               \
+        L1I_CACHE_INIT (DieId, ClusterId, 0),                                                      \
+        L1I_CACHE_INIT (DieId, ClusterId, 1),                                                      \
+        L1I_CACHE_INIT (DieId, ClusterId, 2),                                                      \
+        L1I_CACHE_INIT (DieId, ClusterId, 3),                                                      \
+    },                                                                                              \
+    {                                                                                               \
+        L1D_CACHE_INIT (DieId, ClusterId, 0),                                                      \
+        L1D_CACHE_INIT (DieId, ClusterId, 1),                                                      \
+        L1D_CACHE_INIT (DieId, ClusterId, 2),                                                      \
+        L1D_CACHE_INIT (DieId, ClusterId, 3),                                                      \
     },                                                                                              \
 }
 
