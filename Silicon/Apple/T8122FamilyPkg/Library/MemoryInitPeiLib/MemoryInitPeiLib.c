@@ -27,6 +27,7 @@
 #include <Library/PrintLib.h>
 #include <Library/AppleDTLib.h>
 #include <Library/VirtualDisplayValidation.h>
+#include <Library/LiveLogRanges.h>
 
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T8122FamilyVirtualMemoryMapDefines.h>
@@ -37,6 +38,54 @@
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
 
 VOID BuildMemoryTypeInformationHob(VOID);
+
+typedef struct {
+  UINT64  MemoryBase;
+  UINT64  MemorySize;
+  UINT32  Reserved;
+} LIVE_LOG_SCAN;
+
+//
+// dt_parse() property callback: every "segment-ranges" in the ADT, every live log entry
+// (LiveLogRanges.h) that overlaps the system memory window gets a reserved hole. A range
+// that is not inside one system memory HOB (already reserved, e.g. the same segment seen
+// on a second node) is left to ReserveMemoryRegion(), which then does nothing.
+//
+STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize);
+
+STATIC
+int
+LiveLogScanProp (
+  void        *Arg,
+  dt_node_t   *Node,
+  int         Depth,
+  const char  *Key,
+  void        *Value,
+  size_t      Length
+  )
+{
+  LIVE_LOG_SCAN  *Scan = Arg;
+  UINT64         Base, Size, ClipBase, ClipSize;
+
+  if (AsciiStrnCmp (Key, "segment-ranges", DT_KEY_LEN) != 0) {
+    return 0;
+  }
+
+  for (UINTN Index = 0; Index < Length / LIVE_LOG_ENTRY_SIZE; Index++) {
+    if (!LiveLogRange (Value, Length, Index, &Base, &Size) ||
+        !LiveLogClip (Base, Size, Scan->MemoryBase, Scan->MemorySize, &ClipBase, &ClipSize))
+    {
+      continue;
+    }
+
+    DEBUG ((DEBUG_WARN, "MemoryInitPeiLib: live coprocessor log 0x%llx + 0x%llx is in system memory, reserving\n",
+            ClipBase, ClipSize));
+    ReserveMemoryRegion (ClipBase, (UINT32)ClipSize);
+    Scan->Reserved++;
+  }
+
+  return 0;
+}
 
 VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap);
 
@@ -335,6 +384,18 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   }
 
 
+
+  //
+  // Live coprocessor logs (DCP/DCPEXT __OS_LOG, segment-ranges flag 0xA) that iBoot left
+  // inside the guest's RAM: a running coprocessor keeps writing them by DMA, so Windows must
+  // never get those pages (docs/J613-GLASS-R3-display.md "Ideas for other agents").
+  //
+  {
+    LIVE_LOG_SCAN  Scan = { PcdGet64 (PcdSystemMemoryBase), PcdGet64 (PcdSystemMemorySize), 0 };
+
+    dt_parse ((dt_node_t *)FixedPcdGet64 (PcdAdtPointer), 0, NULL, NULL, NULL, LiveLogScanProp, &Scan);
+    DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: %u live coprocessor log range(s) reserved\n", Scan.Reserved));
+  }
 
   //
   // Reserve the window a preloaded RAMDisk is dropped into. Anything larger than a few

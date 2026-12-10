@@ -43,6 +43,7 @@
   gEmbeddedTokenSpaceGuid.PcdPrePiProduceMemoryTypeInformationHob
 
 [FixedPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer
   gAppleSiliconPkgTokenSpaceGuid.PcdPreloadedRamdiskBase
   gAppleSiliconPkgTokenSpaceGuid.PcdPreloadedRamdiskMaxSize
   gAppleSiliconPkgTokenSpaceGuid.PcdLowMemoryWindowBase
