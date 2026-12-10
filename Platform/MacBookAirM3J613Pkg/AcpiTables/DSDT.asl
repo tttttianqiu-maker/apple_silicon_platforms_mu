@@ -173,6 +173,36 @@
                 BSTP[3] = BVOL
                 Return (BSTP)
             }
+            //
+            // _BTP (ACPI 6.5 10.2.2.11), required by Microsoft's battery firmware rules:
+            // Windows sets a remaining-capacity trip point (mWh) and expects Notify(0x80)
+            // when it is crossed, instead of polling. m1n1 already raises the BGED
+            // interrupt (BEVT bit 0, Notify(BAT0, 0x80)) after every refresh in which the
+            // remaining capacity changed (dchid_batt_events), which covers every crossing
+            // within one 60 s refresh, so the trip point is only recorded here.
+            // 0 clears it.
+            //
+            Name(BTRP, Zero)
+            Method(_BTP, 1, Serialized) {
+                BTRP = Arg0
+            }
+            //
+            // Windows Control Method Battery _DSM (Microsoft, same page):
+            // function 2 = user-serviceable battery. The Air's battery is glued in and
+            // needs tools: 0. Functions 1 (charge throttle) and 3 (charging watchdog) are
+            // not offered: m1n1 never writes the SMC charge keys.
+            //
+            Method(_DSM, 4, Serialized) {
+                If (Arg0 == ToUUID("4c2067e3-887d-475c-9720-4af1d3ed602e")) {
+                    If (Arg2 == Zero) {
+                        Return (Buffer(One) { 0x05 })   // functions 0 and 2
+                    }
+                    If (Arg2 == 2) {
+                        Return (Package(One) { Zero })
+                    }
+                }
+                Return (Buffer(One) { Zero })
+            }
         }
 
         Device(ADP1) {
@@ -648,4 +678,45 @@
             }
         }
     }
- }
+     //
+    // CPU die temperature for Windows (m1n1 hv_sensors.c, `j613 sensors on`): m1n1 reads
+    // the SMC CPU die keys read-only every 30 s and serves the hottest valid one in
+    // deci-Kelvin at AVHD +0x200 + 0x18 (layout: m1n1_windows/src/sensor_proto.h
+    // DCHID_SENS_*; docs/J613-GLASS-R3-input.md "Ideas for the mu agent"). Polled (_TZP =
+    // the refresh period), no GED. Display-first: no _PSV (it would need _PSL), no _CRT
+    // (a misread must never power the Air off; the PMP/SMC already protect the die).
+    // _HOT 110 C (Linux t8122 critical trip) asks Windows to hibernate. _TMP reports the
+    // sensor only while the block reads "SENS" and HOT is non-zero and below 150 C (the
+    // m1n1 plausibility limit), else 0 C, so an m1n1 without sensors or `j613 sensors off`
+    // can never reach the trip point.
+    //
+    Scope(\_TZ) {
+        OperationRegion(SENR, SystemMemory, 0x0000005300000200, 0x20)
+        Field(SENR, DWordAcc, NoLock, Preserve) {
+            SMAG, 32,   // "SENS"
+            SPRS, 32,   // keys present
+            SVAL, 32,   // keys whose last read was good
+            SSEQ, 32,   // refreshes
+            SCAP, 32,   // DCHID_SENS_CAP_*
+            SPER, 32,   // refresh period, s
+            SHOT, 32,   // hottest valid CPU die sensor, deci-Kelvin, 0 = none
+            SHLD, 32,   // rejected reads
+        }
+
+        ThermalZone(TZ00) {
+            Name(_STR, Unicode("CPU die"))
+            Name(_TZP, 300)     // tenths of seconds: m1n1's 30 s refresh
+            Name(_HOT, 3832)    // 110 C
+            Method(_TMP, 0, Serialized) {
+                If (SMAG != 0x534E4553) {   // "SENS"
+                    Return (2732)
+                }
+                Local0 = SHOT
+                If ((Local0 < 2332) || (Local0 > 4232)) {   // -40 C .. 150 C
+                    Return (2732)
+                }
+                Return (Local0)
+            }
+        }
+    }
+}
