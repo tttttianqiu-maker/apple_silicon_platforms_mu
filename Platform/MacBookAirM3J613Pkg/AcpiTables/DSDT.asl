@@ -678,4 +678,45 @@
             }
         }
     }
- }
+     //
+    // CPU die temperature for Windows (m1n1 hv_sensors.c, `j613 sensors on`): m1n1 reads
+    // the SMC CPU die keys read-only every 30 s and serves the hottest valid one in
+    // deci-Kelvin at AVHD +0x200 + 0x18 (layout: m1n1_windows/src/sensor_proto.h
+    // DCHID_SENS_*; docs/J613-GLASS-R3-input.md "Ideas for the mu agent"). Polled (_TZP =
+    // the refresh period), no GED. Display-first: no _PSV (it would need _PSL), no _CRT
+    // (a misread must never power the Air off; the PMP/SMC already protect the die).
+    // _HOT 110 C (Linux t8122 critical trip) asks Windows to hibernate. _TMP reports the
+    // sensor only while the block reads "SENS" and HOT is non-zero and below 150 C (the
+    // m1n1 plausibility limit), else 0 C, so an m1n1 without sensors or `j613 sensors off`
+    // can never reach the trip point.
+    //
+    Scope(\_TZ) {
+        OperationRegion(SENR, SystemMemory, 0x0000005300000200, 0x20)
+        Field(SENR, DWordAcc, NoLock, Preserve) {
+            SMAG, 32,   // "SENS"
+            SPRS, 32,   // keys present
+            SVAL, 32,   // keys whose last read was good
+            SSEQ, 32,   // refreshes
+            SCAP, 32,   // DCHID_SENS_CAP_*
+            SPER, 32,   // refresh period, s
+            SHOT, 32,   // hottest valid CPU die sensor, deci-Kelvin, 0 = none
+            SHLD, 32,   // rejected reads
+        }
+
+        ThermalZone(TZ00) {
+            Name(_STR, Unicode("CPU die"))
+            Name(_TZP, 300)     // tenths of seconds: m1n1's 30 s refresh
+            Name(_HOT, 3832)    // 110 C
+            Method(_TMP, 0, Serialized) {
+                If (SMAG != 0x534E4553) {   // "SENS"
+                    Return (2732)
+                }
+                Local0 = SHOT
+                If ((Local0 < 2332) || (Local0 > 4232)) {   // -40 C .. 150 C
+                    Return (2732)
+                }
+                Return (Local0)
+            }
+        }
+    }
+}
