@@ -173,6 +173,36 @@
                 BSTP[3] = BVOL
                 Return (BSTP)
             }
+            //
+            // _BTP (ACPI 6.5 10.2.2.11), required by Microsoft's battery firmware rules:
+            // Windows sets a remaining-capacity trip point (mWh) and expects Notify(0x80)
+            // when it is crossed, instead of polling. m1n1 already raises the BGED
+            // interrupt (BEVT bit 0, Notify(BAT0, 0x80)) after every refresh in which the
+            // remaining capacity changed (dchid_batt_events), which covers every crossing
+            // within one 60 s refresh, so the trip point is only recorded here.
+            // 0 clears it.
+            //
+            Name(BTRP, Zero)
+            Method(_BTP, 1, Serialized) {
+                BTRP = Arg0
+            }
+            //
+            // Windows Control Method Battery _DSM (Microsoft, same page):
+            // function 2 = user-serviceable battery. The Air's battery is glued in and
+            // needs tools: 0. Functions 1 (charge throttle) and 3 (charging watchdog) are
+            // not offered: m1n1 never writes the SMC charge keys.
+            //
+            Method(_DSM, 4, Serialized) {
+                If (Arg0 == ToUUID("4c2067e3-887d-475c-9720-4af1d3ed602e")) {
+                    If (Arg2 == Zero) {
+                        Return (Buffer(One) { 0x05 })   // functions 0 and 2
+                    }
+                    If (Arg2 == 2) {
+                        Return (Package(One) { Zero })
+                    }
+                }
+                Return (Buffer(One) { Zero })
+            }
         }
 
         Device(ADP1) {
